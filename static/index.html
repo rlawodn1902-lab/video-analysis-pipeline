@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>영상 자동 분석 파이프라인</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface2: #21253a;
+      --border: #2e3350;
+      --accent: #6c63ff;
+      --accent-light: #8b85ff;
+      --success: #22d3a8;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --text: #e2e8f0;
+      --text-muted: #8892a4;
+      --radius: 12px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      padding: 24px 32px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    header .logo {
+      width: 40px; height: 40px;
+      background: linear-gradient(135deg, var(--accent), #a855f7);
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 20px;
+    }
+    header h1 { font-size: 1.3rem; font-weight: 700; letter-spacing: -0.3px; }
+    header p { font-size: 0.82rem; color: var(--text-muted); margin-top: 2px; }
+
+    main {
+      flex: 1;
+      max-width: 900px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 32px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    /* ── 업로드 영역 ── */
+    .upload-zone {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 52px 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .2s, background .2s;
+      position: relative;
+    }
+    .upload-zone:hover, .upload-zone.drag-over {
+      border-color: var(--accent);
+      background: rgba(108,99,255,.06);
+    }
+    .upload-zone input[type=file] {
+      position: absolute; inset: 0; opacity: 0; cursor: pointer;
+    }
+    .upload-icon { font-size: 2.8rem; margin-bottom: 12px; }
+    .upload-zone h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 6px; }
+    .upload-zone p { font-size: 0.85rem; color: var(--text-muted); }
+    .upload-zone .file-name {
+      margin-top: 14px; font-size: 0.9rem;
+      color: var(--accent-light); font-weight: 500;
+    }
+
+    /* ── 설정 패널 ── */
+    .settings-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+    }
+    .settings-panel h3 {
+      font-size: 0.9rem; font-weight: 600; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: .8px; margin-bottom: 16px;
+    }
+    .setting-row {
+      display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    }
+    .setting-row label {
+      font-size: 0.92rem; font-weight: 500; min-width: 130px;
+    }
+    .setting-row input[type=range] {
+      flex: 1; min-width: 160px; accent-color: var(--accent); cursor: pointer;
+    }
+    .setting-row .val-badge {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 10px;
+      font-size: 0.88rem; font-weight: 600; min-width: 52px; text-align: center;
+    }
+    .setting-hint { font-size: 0.78rem; color: var(--text-muted); margin-top: 6px; }
+
+    /* ── 시작 버튼 ── */
+    .btn-start {
+      width: 100%;
+      padding: 15px;
+      background: linear-gradient(135deg, var(--accent), #a855f7);
+      color: #fff;
+      border: none; border-radius: var(--radius);
+      font-size: 1rem; font-weight: 700;
+      cursor: pointer;
+      transition: opacity .2s, transform .1s;
+      letter-spacing: .3px;
+    }
+    .btn-start:hover:not(:disabled) { opacity: .88; transform: translateY(-1px); }
+    .btn-start:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+
+    /* ── 진행률 패널 ── */
+    #progress-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      display: none;
+    }
+    #progress-panel.visible { display: block; }
+
+    .progress-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .progress-header h3 { font-size: 1rem; font-weight: 600; }
+    .progress-pct {
+      font-size: 1.1rem; font-weight: 700; color: var(--accent-light);
+    }
+
+    .progress-bar-track {
+      height: 8px; background: var(--surface2);
+      border-radius: 99px; overflow: hidden; margin-bottom: 14px;
+    }
+    .progress-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), #a855f7);
+      border-radius: 99px;
+      transition: width .4s ease;
+      width: 0%;
+    }
+
+    .steps-list { display: flex; flex-direction: column; gap: 8px; }
+    .step-item {
+      display: flex; align-items: flex-start; gap: 12px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: var(--surface2);
+      font-size: 0.88rem;
+      opacity: .5;
+      transition: opacity .3s, background .3s;
+    }
+    .step-item.active { opacity: 1; border-left: 3px solid var(--accent); }
+    .step-item.done { opacity: .75; border-left: 3px solid var(--success); }
+    .step-item.error-state { opacity: 1; border-left: 3px solid var(--error); }
+    .step-icon { font-size: 1.1rem; flex-shrink: 0; margin-top: 1px; }
+    .step-info .step-name { font-weight: 600; }
+    .step-info .step-detail { color: var(--text-muted); font-size: 0.82rem; margin-top: 2px; }
+
+    /* ── 결과 패널 ── */
+    #result-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      display: none;
+    }
+    #result-panel.visible { display: block; }
+    #result-panel h3 { font-size: 1rem; font-weight: 600; margin-bottom: 18px; }
+
+    .result-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .result-card {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .result-card .rc-icon { font-size: 1.6rem; }
+    .result-card .rc-label { font-size: 0.78rem; color: var(--text-muted); }
+    .result-card .rc-value { font-size: 1rem; font-weight: 600; }
+
+    .download-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn-download {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 10px 20px;
+      border-radius: 8px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 0.9rem; font-weight: 500;
+      cursor: pointer; text-decoration: none;
+      transition: border-color .2s, background .2s;
+    }
+    .btn-download:hover { border-color: var(--accent); background: rgba(108,99,255,.1); }
+    .btn-download.primary {
+      background: linear-gradient(135deg, var(--accent), #a855f7);
+      border-color: transparent; color: #fff;
+    }
+    .btn-download.primary:hover { opacity: .88; }
+
+    /* ── 오류 배너 ── */
+    #error-banner {
+      background: rgba(239,68,68,.12);
+      border: 1px solid rgba(239,68,68,.4);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      color: #fca5a5;
+      font-size: 0.9rem;
+      display: none;
+    }
+    #error-banner.visible { display: block; }
+
+    /* ── 스피너 ── */
+    .spinner {
+      display: inline-block; width: 16px; height: 16px;
+      border: 2px solid rgba(255,255,255,.3);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+      vertical-align: middle;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    footer {
+      text-align: center; padding: 20px;
+      font-size: 0.78rem; color: var(--text-muted);
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">🎬</div>
+  <div>
+    <h1>영상 자동 분석 파이프라인</h1>
+    <p>기술 분석 · Whisper STT · GPT 교정 · 장면 분석 · 메타데이터 통합</p>
+  </div>
+</header>
+
+<main>
+
+  <!-- 업로드 -->
+  <div class="upload-zone" id="upload-zone">
+    <input type="file" id="file-input" accept="video/*,.mp4,.mov,.avi,.mkv,.wmv,.flv,.webm,.m4v" />
+    <div class="upload-icon">📁</div>
+    <h2>영상 파일을 드래그하거나 클릭하여 선택</h2>
+    <p>MP4, MOV, AVI, MKV, WMV, FLV, WebM, M4V 지원</p>
+    <div class="file-name" id="file-name-display" style="display:none"></div>
+  </div>
+
+  <!-- 설정 -->
+  <div class="settings-panel">
+    <h3>분석 설정</h3>
+    <div class="setting-row">
+      <label>장면 감지 민감도</label>
+      <input type="range" id="threshold-slider" min="5" max="60" step="1" value="27" />
+      <span class="val-badge" id="threshold-val">27.0</span>
+    </div>
+    <div class="setting-hint">
+      낮을수록 민감 (장면 많음) · 높을수록 둔감 (장면 적음) · 기본값 27.0
+    </div>
+  </div>
+
+  <!-- 시작 버튼 -->
+  <button class="btn-start" id="btn-start" disabled>
+    영상 분석 시작
+  </button>
+
+  <!-- 오류 배너 -->
+  <div id="error-banner"></div>
+
+  <!-- 진행률 -->
+  <div id="progress-panel">
+    <div class="progress-header">
+      <h3>분석 진행 중...</h3>
+      <span class="progress-pct" id="progress-pct">0%</span>
+    </div>
+    <div class="progress-bar-track">
+      <div class="progress-bar-fill" id="progress-bar"></div>
+    </div>
+    <div class="steps-list" id="steps-list">
+      <div class="step-item" data-step="1">
+        <span class="step-icon">🔍</span>
+        <div class="step-info">
+          <div class="step-name">기술 분석</div>
+          <div class="step-detail">블랙·무음·프리즈·소리 튐 검출</div>
+        </div>
+      </div>
+      <div class="step-item" data-step="2">
+        <span class="step-icon">🔊</span>
+        <div class="step-info">
+          <div class="step-name">오디오 추출</div>
+          <div class="step-detail">FFmpeg → 16kHz 모노 WAV</div>
+        </div>
+      </div>
+      <div class="step-item" data-step="3">
+        <span class="step-icon">🎙️</span>
+        <div class="step-info">
+          <div class="step-name">Whisper STT</div>
+          <div class="step-detail">로컬 medium 모델 (최초 실행 시 1.42GB 다운로드)</div>
+        </div>
+      </div>
+      <div class="step-item" data-step="4">
+        <span class="step-icon">✏️</span>
+        <div class="step-info">
+          <div class="step-name">GPT-4o 자막 교정</div>
+          <div class="step-detail">오탈자 교정 · 사투리 유지 · 타임코드 불변</div>
+        </div>
+      </div>
+      <div class="step-item" data-step="5">
+        <span class="step-icon">🎞️</span>
+        <div class="step-info">
+          <div class="step-name">장면 감지 & Vision 분석</div>
+          <div class="step-detail">PySceneDetect + GPT-4o Vision</div>
+        </div>
+      </div>
+      <div class="step-item" data-step="6">
+        <span class="step-icon">📦</span>
+        <div class="step-info">
+          <div class="step-name">메타데이터 통합</div>
+          <div class="step-detail">JSON 파일 생성</div>
+        </div>
+      </div>
+      <div class="step-item" data-step="7">
+        <span class="step-icon">✅</span>
+        <div class="step-info">
+          <div class="step-name">완료</div>
+          <div class="step-detail">출력 파일 준비</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 결과 -->
+  <div id="result-panel">
+    <h3>✅ 분석 완료</h3>
+    <div class="result-grid" id="result-grid"></div>
+    <div class="download-buttons" id="download-buttons"></div>
+  </div>
+
+</main>
+
+<footer>FFmpeg · openai-whisper (local) · PySceneDetect · GPT-4o · FastAPI</footer>
+
+<script>
+  /* ── 상태 ───────────────────────────────────────────── */
+  let selectedFile = null;
+  let currentJobId = null;
+  let ws = null;
+
+  /* ── DOM 참조 ───────────────────────────────────────── */
+  const uploadZone    = document.getElementById('upload-zone');
+  const fileInput     = document.getElementById('file-input');
+  const fileDisplay   = document.getElementById('file-name-display');
+  const thresholdSlider = document.getElementById('threshold-slider');
+  const thresholdVal  = document.getElementById('threshold-val');
+  const btnStart      = document.getElementById('btn-start');
+  const errorBanner   = document.getElementById('error-banner');
+  const progressPanel = document.getElementById('progress-panel');
+  const progressBar   = document.getElementById('progress-bar');
+  const progressPct   = document.getElementById('progress-pct');
+  const stepsList     = document.getElementById('steps-list');
+  const resultPanel   = document.getElementById('result-panel');
+  const resultGrid    = document.getElementById('result-grid');
+  const downloadBtns  = document.getElementById('download-buttons');
+
+  /* ── 슬라이더 ───────────────────────────────────────── */
+  thresholdSlider.addEventListener('input', () => {
+    thresholdVal.textContent = parseFloat(thresholdSlider.value).toFixed(1);
+  });
+
+  /* ── 파일 선택 ───────────────────────────────────────── */
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files.length > 0) setFile(fileInput.files[0]);
+  });
+
+  uploadZone.addEventListener('dragover', e => {
+    e.preventDefault();
+    uploadZone.classList.add('drag-over');
+  });
+  uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('drag-over'));
+  uploadZone.addEventListener('drop', e => {
+    e.preventDefault();
+    uploadZone.classList.remove('drag-over');
+    if (e.dataTransfer.files.length > 0) setFile(e.dataTransfer.files[0]);
+  });
+
+  function setFile(file) {
+    selectedFile = file;
+    const sizeMB = (file.size / 1024 / 1024).toFixed(1);
+    fileDisplay.textContent = `📄 ${file.name}  (${sizeMB} MB)`;
+    fileDisplay.style.display = 'block';
+    btnStart.disabled = false;
+  }
+
+  /* ── 분석 시작 ───────────────────────────────────────── */
+  btnStart.addEventListener('click', startAnalysis);
+
+  async function startAnalysis() {
+    if (!selectedFile) return;
+    hideError();
+    resetProgress();
+
+    btnStart.disabled = true;
+    btnStart.innerHTML = '<span class="spinner"></span> 업로드 중...';
+
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+    formData.append('scene_threshold', thresholdSlider.value);
+
+    try {
+      const res = await fetch('/upload', { method: 'POST', body: formData });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || '업로드 실패');
+      }
+      const data = await res.json();
+      currentJobId = data.job_id;
+    } catch (e) {
+      showError('업로드 오류: ' + e.message);
+      resetBtn();
+      return;
+    }
+
+    btnStart.innerHTML = '<span class="spinner"></span> 분석 중...';
+    progressPanel.classList.add('visible');
+    resultPanel.classList.remove('visible');
+
+    openWebSocket(currentJobId);
+  }
+
+  /* ── WebSocket ───────────────────────────────────────── */
+  function openWebSocket(jobId) {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}/ws/${jobId}`);
+
+    ws.onmessage = event => {
+      const msg = JSON.parse(event.data);
+      handleMessage(msg);
+    };
+
+    ws.onerror = () => {
+      showError('WebSocket 연결 오류가 발생했습니다.');
+      resetBtn();
+    };
+
+    ws.onclose = () => {
+      if (currentJobId && jobs_status !== 'done') {
+        // 비정상 종료
+      }
+    };
+  }
+
+  let jobs_status = '';
+
+  function handleMessage(msg) {
+    if (msg.type === 'progress') {
+      updateProgress(msg.step, msg.total_steps, msg.percent, msg.message, msg.detail || '');
+    } else if (msg.type === 'done') {
+      jobs_status = 'done';
+      updateProgress(7, 7, 100, '분석 완료!', '');
+      showResults(msg.files, msg.job_id);
+      resetBtn();
+    } else if (msg.type === 'error') {
+      showError('분석 오류: ' + msg.message);
+      resetBtn();
+    }
+  }
+
+  /* ── 진행률 업데이트 ─────────────────────────────────── */
+  function updateProgress(step, total, percent, message, detail) {
+    progressBar.style.width = percent + '%';
+    progressPct.textContent = percent + '%';
+
+    document.querySelectorAll('.step-item').forEach(el => {
+      const s = parseInt(el.dataset.step);
+      el.classList.remove('active', 'done', 'error-state');
+      if (s < step) el.classList.add('done');
+      else if (s === step) {
+        el.classList.add('active');
+        if (detail) el.querySelector('.step-detail').textContent = detail;
+      }
+    });
+  }
+
+  function resetProgress() {
+    progressBar.style.width = '0%';
+    progressPct.textContent = '0%';
+    progressPanel.classList.remove('visible');
+    resultPanel.classList.remove('visible');
+    jobs_status = '';
+    document.querySelectorAll('.step-item').forEach(el => {
+      el.classList.remove('active', 'done', 'error-state');
+    });
+    // 상세 텍스트 복원
+    const defaults = [
+      '블랙·무음·프리즈·소리 튐 검출',
+      'FFmpeg → 16kHz 모노 WAV',
+      '로컬 medium 모델 음성인식',
+      '오탈자 교정 · 사투리 유지 · 타임코드 불변',
+      'PySceneDetect + GPT-4o Vision',
+      'JSON 파일 생성',
+      '출력 파일 준비',
+    ];
+    document.querySelectorAll('.step-item').forEach((el, i) => {
+      el.querySelector('.step-detail').textContent = defaults[i] || '';
+    });
+  }
+
+  /* ── 결과 표시 ───────────────────────────────────────── */
+  function showResults(files, jobId) {
+    resultPanel.classList.add('visible');
+    resultGrid.innerHTML = '';
+    downloadBtns.innerHTML = '';
+
+    const fileInfo = [
+      { key: 'original_srt',  icon: '📝', label: '원본 자막 (SRT)',     badge: 'Whisper 원본' },
+      { key: 'corrected_srt', icon: '✏️', label: '교정 자막 (SRT)',     badge: 'GPT 교정본' },
+      { key: 'metadata_json', icon: '📊', label: '메타데이터 (JSON)',   badge: '전체 분석 결과' },
+    ];
+
+    fileInfo.forEach(info => {
+      if (!files[info.key]) return;
+
+      // 카드
+      const card = document.createElement('div');
+      card.className = 'result-card';
+      card.innerHTML = `
+        <div class="rc-icon">${info.icon}</div>
+        <div class="rc-label">${info.badge}</div>
+        <div class="rc-value">${info.label}</div>
+      `;
+      resultGrid.appendChild(card);
+
+      // 다운로드 버튼
+      const a = document.createElement('a');
+      a.href = `/download/${jobId}/${files[info.key]}`;
+      a.download = files[info.key];
+      a.className = 'btn-download' + (info.key === 'metadata_json' ? ' primary' : '');
+      a.innerHTML = `${info.icon} ${files[info.key]}`;
+      downloadBtns.appendChild(a);
+    });
+  }
+
+  /* ── 유틸 ───────────────────────────────────────────── */
+  function showError(msg) {
+    errorBanner.textContent = '⚠️ ' + msg;
+    errorBanner.classList.add('visible');
+  }
+  function hideError() {
+    errorBanner.textContent = '';
+    errorBanner.classList.remove('visible');
+  }
+  function resetBtn() {
+    btnStart.disabled = !selectedFile;
+    btnStart.textContent = '영상 분석 시작';
+  }
+</script>
+</body>
+</html>
